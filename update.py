@@ -30,9 +30,18 @@ def query_api(params: dict) -> requests.Response:
 def list_profiles(idp: int) -> list:
     try:
         profiles = query_api({"action": "listProfiles", "api_version": 2, "idp": idp}).json()["data"]
-    except requests.RequestException as e:
+    except (requests.RequestException, KeyError, TypeError) as e:
         # CAT answers an unknown entityID with 500
         raise UpdateError(f'CAT has no institution {idp} or is unavailable ({e}), check "idp" with `nix run .#list-eduroam-entityIDs`') from e
+    if not isinstance(profiles, list) or not all(
+        isinstance(profile, dict)
+        and isinstance(profile.get("id"), str)
+        and profile["id"].isascii()
+        and profile["id"].isdecimal()
+        and (isinstance(profile.get("display"), str) or profile.get("display") == 0)
+        for profile in profiles
+    ):
+        raise UpdateError(f"CAT returned an invalid profile list for institution {idp}")
     if not profiles:
         raise UpdateError(f"institution {idp} offers no profiles anymore")
     return profiles
@@ -60,8 +69,14 @@ def find_profile(university: dict, profiles: list) -> dict:
 def check_linux_installer(profile_id: str) -> None:
     try:
         devices = query_api({"action": "profileAttributes", "api_version": 2, "profile": profile_id}).json()["data"]["devices"]
-    except requests.RequestException as e:
+    except (requests.RequestException, KeyError, TypeError) as e:
         raise UpdateError(f"could not read the attributes of profile {profile_id} ({e})") from e
+
+    if not isinstance(devices, list) or not all(
+        isinstance(device, dict) and isinstance(device.get("id"), str)
+        for device in devices
+    ):
+        raise UpdateError(f"CAT returned an invalid device list for profile {profile_id}")
 
     linux = next((d for d in devices if d["id"] == "linux"), None)
     if linux is None or linux.get("redirect"):
